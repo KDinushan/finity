@@ -8,7 +8,8 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
-html, body { height: 100%; overflow: hidden; background: var(--win_bg); }
+html, body { height: var(--h, 100%); overflow: hidden; background: var(--win_bg); }
+body { position: relative; }
 body { font: 16px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--text); overscroll-behavior: none;
   -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -18,8 +19,10 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 [hidden] { display: none !important; }
 
-#app { height: 100%; display: flex; flex-direction: column; }
-.screen { flex: 1; overflow: hidden auto; -webkit-overflow-scrolling: touch; padding: calc(var(--top) + 14px) 18px calc(var(--bottom) + 104px);
+#app { height: 100%; display: flex; flex-direction: column; padding-top: var(--top); }
+#cap { position: fixed; top: 0; left: 0; right: 0; height: var(--top); background: var(--win_bg); z-index: 4; }      /* solid under the clock, or iOS draws its own blur there */
+#probe { position: fixed; inset: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+.screen { flex: 1; overflow: hidden auto; -webkit-overflow-scrolling: touch; padding: 24px 18px calc(var(--bottom) + 104px);
   animation: rise .28s var(--ease); }
 .still { animation: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
@@ -69,7 +72,7 @@ button.row:active { background: var(--card_bg_2); }
 .call { display: flex; gap: 13px; align-items: center; width: 100%; margin-top: 12px; padding: 14px 16px; border-radius: 18px; background: var(--panel_bg); border: 1px solid var(--warning); }
 .call svg { width: 22px; height: 22px; color: var(--warning); flex: none; }
 
-.tabs { position: fixed; left: 12px; right: 12px; bottom: calc(var(--bottom) * .55 + 10px); height: 68px; display: grid; grid-template-columns: 1fr 1fr 74px 1fr 1fr;
+.tabs { position: absolute; left: 12px; right: 12px; bottom: calc(var(--bottom) * .55 + 10px); height: 68px; display: grid; grid-template-columns: 1fr 1fr 74px 1fr 1fr;
   align-items: center; background: var(--card_bg); border: 1px solid var(--border_strong); border-radius: 26px; box-shadow: 0 12px 34px rgba(0, 0, 0, .38); z-index: 5; }
 .tab { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--text_muted); position: relative; }
 .tab svg { width: 23px; height: 23px; }
@@ -95,8 +98,11 @@ label.f > span, .lab { display: block; font-size: 13px; color: var(--text_muted)
 .inp::placeholder { color: var(--text_faint); }
 textarea.inp { min-height: 118px; resize: none; }
 .amount { display: flex; align-items: baseline; justify-content: center; gap: 9px; margin: 14px 0 12px; }
-.amount span { font-size: 22px; color: var(--text_muted); }
-.amount input { width: 100%; max-width: 250px; min-width: 1.2em; background: none; border: 0; outline: 0; font-size: 46px; font-weight: 720; letter-spacing: -1px; }
+.amount > span { font-size: 22px; color: var(--text_muted); }
+.grow { display: inline-grid; min-width: 0; font-size: 46px; font-weight: 720; letter-spacing: -1px; }      /* the hidden copy of the number sets the width */
+.grow > * { grid-area: 1 / 1; min-width: .7em; padding: 0 4px; white-space: pre; letter-spacing: inherit; text-transform: none; }
+.grow i { visibility: hidden; font-style: normal; }
+.amount input { width: 100%; background: none; border: 0; border-radius: 0; outline: 0; -webkit-appearance: none; appearance: none; }
 .amount input::placeholder { color: var(--border_strong); }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--input_bg); border-radius: 15px; padding: 4px; }
 .seg button { min-height: 42px; border-radius: 12px; text-align: center; font-size: 14px; font-weight: 600; color: var(--text_muted); }
@@ -109,7 +115,7 @@ textarea.inp { min-height: 118px; resize: none; }
 .note { margin-bottom: 12px; padding: 12px 15px; border-radius: 15px; font-size: 14px; background: var(--input_bg); border: 1px solid var(--warning); color: var(--text); }
 .err { color: var(--danger); font-size: 14px; min-height: 20px; margin-top: 10px; }
 
-.veil { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 20; display: flex; align-items: flex-end; animation: fade .2s; }
+.veil { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); z-index: 20; display: flex; align-items: flex-end; animation: fade .2s; }
 .sheet { width: 100%; max-height: calc(100% - var(--top) - 14px); overflow-y: auto; background: var(--panel_bg); border-radius: 28px 28px 0 0; padding: 10px 20px calc(var(--bottom) + 22px); animation: up .32s var(--ease); }
 .veil.bye { opacity: 0; transition: opacity .19s; }
 .veil.bye .sheet { transform: translateY(100%); transition: transform .19s ease-in; }
@@ -121,11 +127,11 @@ textarea.inp { min-height: 118px; resize: none; }
 .sheet .top button { width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; color: var(--text_muted); }
 .sheet .top svg { width: 22px; height: 22px; }
 
-#toast { position: fixed; left: 50%; bottom: calc(var(--bottom) + 106px); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; z-index: 40; width: max-content; max-width: calc(100% - 48px);
+#toast { position: absolute; left: 50%; bottom: calc(var(--bottom) + 106px); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; z-index: 40; width: max-content; max-width: calc(100% - 48px);
   padding: 12px 18px; border-radius: 16px; background: var(--text); color: var(--win_bg); font-size: 14px; font-weight: 600; transition: .25s var(--ease); text-align: center; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
-.gate { flex: 1; overflow-y: auto; padding: calc(var(--top) + 34px) 26px calc(var(--bottom) + 28px); }
+.gate { flex: 1; overflow-y: auto; padding: 34px 26px calc(var(--bottom) + 28px); }
 .gate img { width: 78px; height: 78px; border-radius: 20px; display: block; margin-bottom: 22px; }
 .gate h1 { margin-bottom: 8px; }
 .steps { list-style: none; padding: 0; margin: 20px 0; counter-reset: s; }

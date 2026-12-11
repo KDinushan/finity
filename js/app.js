@@ -6,7 +6,7 @@ import {
   readCode, readMessage, seal, twin, unseal,
 } from "./core.js";
 
-const VERSION = "V3.7";
+const VERSION = "V3.7.1";
 const CLEAN = () => ({ q: "", type: "", acc: "", max: 60 });
 const S = { cfg: null, key: null, snap: null, rev: "", ops: [], inbox: [], smsDone: [], prefs: {}, dirty: false, busy: false, again: false,
   error: "", lastOk: 0, tab: "home", locked: false, hiddenAt: 0, later: false, find: CLEAN(), model: null };
@@ -140,7 +140,11 @@ function openEntry(r) {
 
 // ------------------------------------------------------------------ the add / edit form
 const NEW_CAT = "+new";
-const fit = (el) => { el.style.width = Math.max(1.3, el.value.length * 0.6 + 0.3) + "em"; };     // keeps the big amount centred
+const bigAmount = (el) => h("div", { class: "amount" }, h("span", {}, S.snap.cur.sym), h("label", { class: "grow" }, el, h("i")));
+function fit(el) {                                   // the box is always as wide as the number; a long number is written smaller
+  el.nextSibling.textContent = el.value || "0";
+  el.parentNode.style.fontSize = Math.max(22, Math.min(46, 414 / Math.max(1, el.value.length))) + "px";
+}
 function entryForm(start = {}, editing = false, opts = {}) {
   const live = S.snap.accounts.filter((a) => a.active);
   const plus = (list, name) => (name && !list.some((a) => a.name === name) ? [...list, { name }] : list);   // an archived account stays on its own entries
@@ -150,8 +154,9 @@ function entryForm(start = {}, editing = false, opts = {}) {
   const isMove = () => f.type === "Transfer" || f.type === "Monthly Saving";
 
   sheet(opts.title || (editing ? "Change entry" : "New entry"), (body, close) => {
-    const amt = h("input", { inputMode: "decimal", placeholder: "0", value: f.amount, ariaLabel: "Amount", autocomplete: "off",
+    const amt = h("input", { size: 1, inputMode: "decimal", placeholder: "0", value: f.amount, ariaLabel: "Amount", autocomplete: "off",
       oninput: () => { f.amount = amt.value; fit(amt); }, onchange: () => paint() });
+    const big = bigAmount(amt);
     const desc = h("input", { class: "inp", value: f.desc, placeholder: "Shop, person or reason", maxLength: 200, oninput: () => { f.desc = desc.value; } });
     const date = h("input", { class: "inp", type: "date", value: f.date, onchange: () => { f.date = date.value; paint(); } });
     const err = h("div", { class: "err", role: "alert" }), choose = h("div"), note = h("div");
@@ -215,7 +220,7 @@ function entryForm(start = {}, editing = false, opts = {}) {
       addOp(start.kind + ".del", start.uid, {});
       toast("Deleted");
     });
-    body.append(h("div", { class: "amount" }, h("span", {}, S.snap.cur.sym), amt), note, choose, field("Note", desc), field("Date", date), err,
+    body.append(big, note, choose, field("Note", desc), field("Date", date), err,
       editing
         ? h("div", { class: "btns two" }, h("button", { class: "btn bad", onclick: remove }, "Delete"), h("button", { class: "btn main", onclick: save }, "Save"))
         : h("div", { class: "btns" }, h("button", { class: "btn main", onclick: save }, "Save"),
@@ -296,7 +301,8 @@ function pendingMenu(p) {
 function pendingForm(p) {
   const f = { type: p ? p.type : "To Pay (Expense)", cat: p ? p.cat : "" };
   sheet(p ? "Change pending" : "New pending", (body, close) => {
-    const amt = h("input", { inputMode: "decimal", placeholder: "0", value: p ? String(p.amount) : "", ariaLabel: "Amount", autocomplete: "off", oninput: () => fit(amt) });
+    const amt = h("input", { size: 1, inputMode: "decimal", placeholder: "0", value: p ? String(p.amount) : "", ariaLabel: "Amount", autocomplete: "off", oninput: () => fit(amt) });
+    const big = bigAmount(amt);
     const title = h("input", { class: "inp", value: p ? p.title : "", maxLength: 120, placeholder: "Person or bill" });
     const due = h("input", { class: "inp", type: "date", value: p ? p.due : "" });
     const err = h("div", { class: "err", role: "alert" }), box = h("div");
@@ -316,7 +322,7 @@ function pendingForm(p) {
     };
     paint();
     fit(amt);
-    body.append(h("div", { class: "amount" }, h("span", {}, S.snap.cur.sym), amt), box, field("Person or bill", title), field("Due date (optional)", due), err,
+    body.append(big, box, field("Person or bill", title), field("Due date (optional)", due), err,
       h("div", { class: "btns" }, h("button", { class: "btn main", onclick: save }, "Save")));
   });
 }
@@ -576,6 +582,16 @@ function pinSheet() {
 }
 
 // ------------------------------------------------------------------ start
+/** iOS can report the screen of a Home Screen app shorter than it is, which leaves an empty strip below. Use the real height. */
+function tall() {
+  if (!isPhone || !standalone()) return;
+  const upright = innerHeight > innerWidth, miss = screen.height - document.getElementById("probe").getBoundingClientRect().height;
+  if (upright && miss > 0 && miss <= 80) document.documentElement.style.setProperty("--h", screen.height + "px");
+  else if (!upright) document.documentElement.style.removeProperty("--h");
+}
+addEventListener("resize", tall);
+addEventListener("pageshow", tall);
+tall();
 async function boot() {
   const keys = ["cfg", "key", "snap", "rev", "ops", "inbox", "smsDone", "prefs"];
   const [cfg, key, snap, rev, ops, inbox, smsDone, prefs] = await Promise.all(keys.map(store.get));
@@ -595,6 +611,10 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", sync);
 addEventListener("hashchange", () => { if (!S.cfg) render(); });
 setInterval(() => { if (!document.hidden) sync(); }, 60000);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  const before = navigator.serviceWorker.controller;         // a new version arrived while the app is open: show it
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (before && !$sheets.children.length) location.reload(); });
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 window.finity = { S, sync, readMessage, entryForm, go };            // used by the tests on the computer
 boot().catch((e) => { $app.textContent = "Finity could not start: " + e.message; });

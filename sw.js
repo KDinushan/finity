@@ -1,5 +1,5 @@
 // Keeps the app's own files on the phone so it opens without internet. Never touches money data.
-const VERSION = "3.7.0";
+const VERSION = "3.7.1";
 const CACHE = "finity-" + VERSION;
 const FILES = ["./", "index.html", "app.css", "js/app.js", "js/ui.js", "js/core.js", "js/store.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
