@@ -3,10 +3,10 @@ import * as store from "./store.js";
 import { h, icon, toast, sheet, ask, seg, chips, field, nav, readClipboard, pinPad } from "./ui.js";
 import {
   SyncError, PSEUDO, buildModel, callBridge, deriveKey, hexId, localDay, localTime, monthTotals, pinHash, rankedCats,
-  readCode, readMessage, seal, twin, unseal,
+  readCode, readMessage, seal, twin, unseal, can, autoPending, coachNow, swatch, SWATCHES,
 } from "./core.js";
 
-const VERSION = "V3.7.1";
+const VERSION = "V3.8";
 const CLEAN = () => ({ q: "", type: "", acc: "", max: 60 });
 const S = { cfg: null, key: null, snap: null, rev: "", ops: [], inbox: [], smsDone: [], prefs: {}, dirty: false, busy: false, again: false,
   error: "", lastOk: 0, tab: "home", locked: false, hiddenAt: 0, later: false, find: CLEAN(), model: null };
@@ -191,6 +191,8 @@ function entryForm(start = {}, editing = false, opts = {}) {
       const bits = [...(opts.notes || [])], n = parseAmount(f.amount);
       const same = !editing && n && twin(S.model, { type: f.type, amount: n, date: f.date });
       if (same) bits.push(`You already have ${money(n)} on this day (${same.desc || same.cat}). Check it is not the same payment.`);
+      const loan = !editing && autoPending(S.snap, f.type, f.cat);
+      if (loan) bits.push(`This also goes to Pending as ${loan.startsWith("To Receive") ? "money to get back" : "money to pay back"}. Put the person's name in the note.`);
       note.replaceChildren(...bits.map((b) => h("div", { class: "note" }, b)));
     }
     function newCat() {
@@ -210,10 +212,12 @@ function entryForm(start = {}, editing = false, opts = {}) {
       if (time.length === 5) time += ":00";
       const v = { date: `${f.date} ${time || "12:00:00"}`, type: f.type, cat: f.cat, amount: n, desc: f.desc.trim(), acc: accRef(f.acc) };
       if (move) v.into = accRef(f.into);
+      const loan = !editing && autoPending(S.snap, f.type, f.cat);
+      if (loan) v.auto_pe = hexId();                  // the computer opens the pending item under this id
       close();
       if (opts.saved) opts.saved();
       await addOp(`${f.type === "Transfer" ? "tr" : "tx"}.${editing ? "edit" : "add"}`, editing ? start.uid : hexId(), v);
-      toast(editing ? "Changed" : "Saved");
+      toast(editing ? "Changed" : loan ? "Saved, and added to Pending" : "Saved");
     }
     const remove = () => ask("Delete entry?", `${start.desc || start.cat}, ${money(start.amount)}. It is removed from the computer too.`, "Delete", () => {
       close();
@@ -274,25 +278,37 @@ function dueText(p) {
   if (days < 0) return `Overdue by ${-days} day${days === -1 ? "" : "s"}`;
   return days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : `Due in ${days} days`;
 }
+const paidSoFar = (p) => (p.original && p.original - p.amount > 0.005 ? p.original - p.amount : 0);
 function pendingRow(p) {
-  const cls = owed(p) ? "in" : "out";
+  const cls = owed(p) ? "in" : "out", paid = paidSoFar(p);
   return h("button", { class: "row", onclick: () => pendingMenu(p) }, h("span", { class: "dot " + cls }, icon(owed(p) ? "down" : "up")),
-    h("span", { class: "mid" }, h("div", { class: "t" }, p.title), h("div", { class: "s" }, (owed(p) ? "To receive, " : "To pay, ") + dueText(p).toLowerCase())),
+    h("span", { class: "mid" }, h("div", { class: "t" }, p.title), h("div", { class: "s" }, (owed(p) ? "To receive, " : "To pay, ") +
+      (paid ? `${money(paid)} paid so far` : dueText(p).toLowerCase()))),
     h("span", { class: "r " + cls }, money(p.amount), p.waiting && h("small", {}, "waiting")));
 }
 function pendingMenu(p) {
   sheet(p.title, (body, close) => {
     let acc = S.snap.main;
+    const part = can(S.snap, "part"), paid = paidSoFar(p);
     const box = h("div"), list = S.snap.accounts.filter((a) => a.active).map((a) => [a.name, a.name]);
+    const amt = h("input", { class: "inp", inputMode: "decimal", value: String(p.amount), ariaLabel: "Amount", autocomplete: "off" });
+    const err = h("div", { class: "err", role: "alert" });
     const paint = () => box.replaceChildren(chips(list, acc, (v) => { acc = v; paint(); }));
     const settle = () => {
+      const n = part ? parseAmount(amt.value) : p.amount;
+      if (!n) { err.textContent = "Enter the amount."; return; }
+      if (n > p.amount + 0.005) { err.textContent = `That is more than the ${money(p.amount)} still pending.`; return; }
       close();
-      addOp("pe.settle", p.uid, { acc: accRef(acc), date: `${localDay()} ${localTime()}`, tx: hexId() });
-      toast("Settled");
+      const v = { acc: accRef(acc), date: `${localDay()} ${localTime()}`, tx: hexId() };
+      if (part && n < p.amount - 0.005) v.amount = n;
+      addOp("pe.settle", p.uid, v);
+      toast(v.amount ? `${money(n)} logged, ${money(p.amount - n)} still pending` : "Settled");
     };
     const remove = () => ask("Delete?", `${p.title}, ${money(p.amount)}.`, "Delete", () => { close(); addOp("pe.del", p.uid, {}); toast("Deleted"); });
     paint();
-    body.append(h("p", { class: "muted" }, `${money(p.amount)}. ${dueText(p)}.`), h("div", { class: "lab" }, owed(p) ? "Received into" : "Paid from"), box,
+    body.append(h("p", { class: "muted" }, `${money(p.amount)} pending. ${paid ? `${money(paid)} of ${money(p.original)} already paid. ` : ""}${dueText(p)}.`),
+      part && field(owed(p) ? "Amount received now (less keeps the rest pending)" : "Amount paid now (less keeps the rest pending)", amt),
+      h("div", { class: "lab" }, owed(p) ? "Received into" : "Paid from"), box, err,
       h("div", { class: "btns" }, h("button", { class: "btn main", onclick: settle }, owed(p) ? "Money received" : "Bill paid"),
         h("button", { class: "btn", onclick: () => { close(); pendingForm(p); } }, "Change"),
         h("button", { class: "btn bad", onclick: remove }, "Delete")));
@@ -332,6 +348,119 @@ function pendingSheet() {
     h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => { close(); pendingForm(); } }, "Add pending"))));
 }
 
+// ------------------------------------------------------------------ filament spools (3D add-on, v3.8)
+const MATERIALS = ["PLA", "PLA+", "PETG", "ABS", "ASA", "TPU", "Nylon", "Resin", "Other"];
+const PALETTE = ["white", "cold white", "black", "gray", "silver", "red", "orange", "yellow", "lime", "green", "teal", "sky blue",
+  "blue", "navy", "purple", "pink", "brown", "wood", "gold", "transparent"];
+const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+function colourDot(sp, big) {
+  const hex = swatch(sp.color, sp.hex), d = h("span", { class: "cdot" + (big ? " big" : "") + (hex ? "" : " none") });
+  if (hex) d.style.background = hex;
+  return d;
+}
+function spoolRow(sp) {
+  const low = sp.left < 150, pct = sp.total > 0 ? Math.round(sp.left / sp.total * 100) : 0;
+  return h("button", { class: "row" + (sp.done ? " faint" : ""), onclick: () => spoolForm(sp) }, h("span", { class: "dot" }, colourDot(sp)),
+    h("span", { class: "mid" }, h("div", { class: "t" }, sp.name), h("div", { class: "s" }, [sp.material, sp.color].filter(Boolean).join(", ") +
+      (sp.done ? ", finished" : ""))),
+    h("span", { class: "r" + (low && !sp.done ? " out" : "") }, `${Math.round(sp.left).toLocaleString("en-US")} g`,
+      h("small", {}, sp.waiting ? "waiting" : `${pct}% of ${Math.round(sp.total).toLocaleString("en-US")} g`)));
+}
+function filamentSheet() {
+  let all = false;
+  sheet("Filament", (body, close) => {
+    const box = h("div");
+    const paint = () => {
+      const list = S.model.spools.filter((s) => all || !s.done), finished = S.model.spools.length - S.model.spools.filter((s) => !s.done).length;
+      const grams = S.model.spools.filter((s) => !s.done).reduce((t, s) => t + s.left, 0);
+      box.replaceChildren(h("p", { class: "muted" }, `${Math.round(grams).toLocaleString("en-US")} g in stock. Tap a spool to change it.`),
+        list.length ? h("div", { class: "list", onclick: close }, list.map(spoolRow)) : h("div", { class: "empty" }, "No spools yet."),
+        finished > 0 && h("div", { class: "btns" }, h("button", { class: "btn", onclick: () => { all = !all; paint(); } },
+          all ? "Hide finished spools" : `Show finished spools (${finished})`)));
+    };
+    paint();
+    body.append(box, h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => { close(); spoolForm(); } }, "Add spool")));
+  });
+}
+function spoolForm(sp) {
+  const f = sp ? { ...sp } : { name: "", material: "PLA", color: "", hex: "", total: 1000, left: 1000, cost: 0, notes: "", done: false };
+  sheet(sp ? "Change spool" : "New spool", (body, close) => {
+    const num = (v) => h("input", { class: "inp", inputMode: "decimal", value: v ? String(Math.round(v * 100) / 100) : "", autocomplete: "off" });
+    const name = h("input", { class: "inp", value: f.name, maxLength: 80, placeholder: "Brand / spool name" });
+    const colour = h("input", { class: "inp", value: f.color, maxLength: 40, placeholder: "Colour name", oninput: () => { f.color = colour.value; f.hex = ""; paint(); } });
+    const left = num(f.left), total = num(f.total), cost = num(f.cost);
+    const notes = h("input", { class: "inp", value: f.notes, maxLength: 200, placeholder: "Shop, temperature, etc." });
+    const err = h("div", { class: "err", role: "alert" }), mats = h("div"), pal = h("div", { class: "palette" }), head = h("div", { class: "spoolhead" });
+    function paint() {
+      mats.replaceChildren(chips(MATERIALS.map((m) => [m, m]), f.material, (v) => { f.material = v; paint(); }));
+      const now = swatch(f.color, f.hex);
+      pal.replaceChildren(...PALETTE.map((c) => {
+        const b = h("button", { class: "sw" + (now === SWATCHES[c] ? " on" : ""), ariaLabel: titleCase(c),
+          onclick: () => { f.hex = SWATCHES[c]; if (!f.color || swatch(f.color) !== SWATCHES[c]) { f.color = titleCase(c); colour.value = f.color; } paint(); } });
+        b.style.background = SWATCHES[c];
+        return b;
+      }));
+      head.replaceChildren(colourDot(f, true), h("div", {}, h("b", {}, f.color || "No colour yet"), h("div", { class: "small muted" }, now || "Pick below or type a name")));
+    }
+    const save = () => {
+      const v = { name: name.value.trim(), material: f.material, color: colour.value.trim(), hex: f.hex || "",
+        total: parseAmount(total.value) || 1000, left: Math.max(0, parseFloat(String(left.value).replace(/[^\d.]/g, "")) || 0),
+        cost: Math.max(0, parseFloat(String(cost.value).replace(/[^\d.]/g, "")) || 0), notes: notes.value.trim() };
+      if (!v.name) { err.textContent = "Enter the spool name."; return; }
+      if (v.left > v.total) v.left = v.total;
+      close();
+      if (!sp) {
+        addOp("sp.add", hexId(), { ...v, date: localDay() });
+        toast("Spool added");
+        return;
+      }
+      const changed = {};
+      for (const k of Object.keys(v)) if (String(v[k]) !== String(sp[k] ?? "")) changed[k] = v[k];
+      if (f.done !== sp.done) changed.done = f.done;
+      if (!Object.keys(changed).length) return;
+      addOp("sp.edit", sp.uid, changed);
+      toast("Spool changed");
+    };
+    paint();
+    body.append(head, field("Name", name), h("div", { class: "lab" }, "Material"), mats, field("Colour", colour), pal,
+      h("div", { class: "two" }, field("Grams left", left), field("Spool size (g)", total)), field(`Price paid (${S.snap.cur.sym})`, cost),
+      field("Notes", notes), err,
+      sp && h("div", { class: "btns" }, h("button", { class: "btn", onclick: () => { f.done = !f.done; save(); } }, sp.done ? "Back in stock" : "Mark as finished")),
+      h("div", { class: "btns" }, h("button", { class: "btn main", onclick: save }, "Save")));
+  });
+}
+
+// ------------------------------------------------------------------ the Money Coach (v3.8)
+const COACH_TONE = { critical: "danger", tight: "warning", watch: "warning", good: "success", new: "info" };
+function coachCard() {
+  const c = coachNow(S.snap.coach, S.model);
+  if (!c) return null;
+  const card = h("button", { class: "coach card", onclick: coachSheet },
+    h("div", { class: "ctop" }, h("span", { class: "ctag" }, c.label), h("span", { class: "small muted" }, "Money Coach")),
+    h("b", {}, money(c.safeDay), h("span", {}, " a day")), h("div", { class: "small muted" }, `Safe to spend ${c.until}`));
+  card.querySelector(".ctag").style.color = `var(--${COACH_TONE[c.status]})`;
+  return card;
+}
+function coachSheet() {
+  const c = coachNow(S.snap.coach, S.model);
+  sheet("Money Coach", (body) => {
+    const tag = h("b", { class: "ctag" }, c.label);
+    tag.style.color = `var(--${COACH_TONE[c.status]})`;
+    const stat = (value, label) => h("div", { class: "card" }, h("span", {}, label), h("b", {}, value));
+    body.append(h("p", {}, tag), h("p", { class: "muted" },
+      c.status === "critical" ? `Your spendable money does not cover the bills due: short by ${money(-c.free)}.` :
+        `You can spend about ${money(c.safeDay)} a day ${c.until}. Your usual is ${money(c.usual_day)} a day.`),
+      h("div", { class: "pair" }, stat(money(c.free), "Free after bills"), stat(c.runway === null ? "-" : `${c.runway} days`, "Money lasts")),
+      h("h2", {}, "What to do"),
+      h("div", { class: "list" }, c.tips.map(([tone, t, text]) => {
+        const d = h("span", { class: "tipdot" });
+        d.style.background = `var(--${tone})`;
+        return h("div", { class: "row tip" }, d, h("span", { class: "mid" }, h("div", { class: "t" }, t), h("div", { class: "s wrap" }, text)));
+      })),
+      h("p", { class: "small muted center" }, `Worked out on the computer on ${c.made}, from your own entries.`));
+  });
+}
+
 // ------------------------------------------------------------------ screens
 let shownWorth = null;
 function countTo(el, value) {
@@ -358,6 +487,7 @@ function home() {
       h("div", { class: "split" }, stat(m.spendable, "To spend"), stat(m.savings, "Savings"), stat(S.snap.total.fd, "Deposits"))),
     h("div", { class: "pair" }, h("div", { class: "card" }, h("span", {}, "In this month"), h("b", { class: "in" }, short(t.Income))),
       h("div", { class: "card" }, h("span", {}, "Out this month"), h("b", { class: "out" }, short(t.Expense)))),
+    coachCard(),
     S.inbox.length > 0 && h("button", { class: "call", onclick: inboxSheet }, icon("msg"),
       h("span", { class: "mid" }, h("b", {}, `${S.inbox.length} bank message${S.inbox.length > 1 ? "s" : ""}`), h("div", { class: "small muted" }, "Tap to check and add"))),
     due.length > 0 && [h("h2", {}, "Due soon"), h("div", { class: "list" }, due.map(pendingRow))],
@@ -430,7 +560,9 @@ function moreView() {
   return [h("div", { class: "head" }, h("h1", {}, "More")),
     h("div", { class: "list" },
       nav("clock", "Pending", "Money to receive and bills to pay", pendingSheet, S.model.pending.length > 0 && h("span", { class: "badge" }, String(S.model.pending.length))),
-      nav("msg", "Paste a bank message", "Makes an entry from the text", pasteSheet)),
+      nav("msg", "Paste a bank message", "Makes an entry from the text", pasteSheet),
+      S.snap.coach && nav("coach", "Money Coach", "How much is safe to spend", coachSheet),
+      can(S.snap, "sp") && nav("spool", "Filament", `${S.model.spools.filter((s) => !s.done).length} spools in stock`, filamentSheet)),
     h("h2", {}, "This phone"),
     h("div", { class: "list" }, nav("sync", "Sync", pillState()[1], statusSheet), nav("lock", "PIN lock", S.prefs.pin ? "On" : "Off", pinSheet),
       nav("unlink", "Disconnect", "Removes the data from this phone", () => ask("Disconnect this phone?", lost + "Your data on the computer stays.", "Disconnect", wipe))),
@@ -616,5 +748,5 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (before && !$sheets.children.length) location.reload(); });
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
-window.finity = { S, sync, readMessage, entryForm, go };            // used by the tests on the computer
+window.finity = { S, sync, readMessage, entryForm, go, SWATCHES };            // used by the tests on the computer
 boot().catch((e) => { $app.textContent = "Finity could not start: " + e.message; });

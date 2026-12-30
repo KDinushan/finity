@@ -67,6 +67,23 @@ button.row:active { background: var(--card_bg_2); }
 .row .r small { display: block; font-size: 12px; font-weight: 400; color: var(--text_muted); }
 .chev { color: var(--text_faint); flex: none; }
 .chev svg { width: 18px; height: 18px; }
+.cdot { display: block; width: 22px; height: 22px; border-radius: 11px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+.cdot.big { width: 46px; height: 46px; border-radius: 23px; flex: none; }
+.cdot.none { background: none; box-shadow: inset 0 0 0 2px var(--border_strong); }
+.row.faint { opacity: .55; }
+.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 10px; margin-top: 12px; }
+.sw { width: 38px; height: 38px; border-radius: 19px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); justify-self: center; }
+.sw.on { box-shadow: 0 0 0 3px var(--panel_bg), 0 0 0 5px var(--accent); }
+.spoolhead { display: flex; align-items: center; gap: 14px; margin: 4px 0 6px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.coach { display: block; width: 100%; margin-top: 12px; text-align: left; }
+.coach .ctop { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.ctag { font-weight: 700; font-size: 14px; }
+.coach b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+.coach b span { font-size: 15px; font-weight: 500; color: var(--text_muted); }
+.row.tip { align-items: flex-start; }
+.tipdot { flex: none; width: 10px; height: 10px; border-radius: 5px; margin-top: 7px; }
+.row .s.wrap, .row.tip .t { white-space: normal; overflow: visible; }
 .badge { background: var(--accent); color: var(--accent_text); border-radius: 11px; min-width: 22px; padding: 0 7px; font-size: 13px; line-height: 22px; text-align: center; font-weight: 700; }
 .empty { padding: 34px 22px; text-align: center; color: var(--text_muted); }
 .call { display: flex; gap: 13px; align-items: center; width: 100%; margin-top: 12px; padding: 14px 16px; border-radius: 18px; background: var(--panel_bg); border: 1px solid var(--warning); }

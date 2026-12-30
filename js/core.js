@@ -89,33 +89,68 @@ export async function callBridge(cfg, { puts = [], gets = [], dels = [], have = 
 // ------------------------------------------------------------------ the books
 export const PSEUDO = ["Fixed Deposit", "Loan", "Opening Balance"];
 
+/** What the computer understands (v3.8): "part", "auto_pe", "sp".  An older computer sends nothing. */
+export const can = (snap, what) => Array.isArray(snap.feat) && snap.feat.includes(what);
+
+/** The pending item a new entry opens by itself (a loan), or "" (rules come from the computer). */
+export function autoPending(snap, type, cat) {
+  if (!can(snap, "auto_pe")) return "";
+  const hit = ((snap.rules || {}).auto_pe || []).find(([t, c]) => t === type && c === String(cat || "").trim().toLowerCase());
+  return hit ? hit[2] : "";
+}
+
 /** The computer's snapshot with this phone's unsent changes laid on top. */
 export function buildModel(snap, ops) {
   const byId = new Map(snap.accounts.map((a) => [a.id, a]));
   const accName = (ref) => (ref && byId.has(ref.id) ? byId.get(ref.id).name : ref ? ref.name : "");
   let n = 0;
-  const tx = new Map(), tr = new Map(), pe = new Map();
+  const tx = new Map(), tr = new Map(), pe = new Map(), sp = new Map(), autoOf = new Map();
+  for (const r of snap.sp || []) sp.set(r[0], { uid: r[0], name: r[1], material: r[2], color: r[3], hex: r[4], total: r[5], left: r[6],
+    cost: r[7], date: r[8], notes: r[9], done: Boolean(r[10]) });
   for (const r of snap.tx) tx.set(r[0], { kind: "tx", uid: r[0], date: r[1], type: r[2], cat: r[3], amount: r[4], desc: r[5], acc: r[6], into: r[7], n: n++ });
   for (const r of snap.tr) tr.set(r[0], { kind: "tr", uid: r[0], date: r[1], type: "Transfer", cat: "Transfer", acc: r[2], into: r[3], amount: r[4], desc: r[5], n: n++ });
-  for (const r of snap.pe) pe.set(r[0], { kind: "pe", uid: r[0], date: r[1], type: r[2], title: r[3], cat: r[4], amount: r[5], desc: r[6], due: r[7] });
+  for (const r of snap.pe) pe.set(r[0], { kind: "pe", uid: r[0], date: r[1], type: r[2], title: r[3], cat: r[4], amount: r[5], desc: r[6], due: r[7],
+    original: r.length > 8 ? r[8] : r[5] });
   let fresh = -1;
   for (const op of ops) {
     const v = op.v || {}, [table, what] = op.k.split(".");
+    if (table === "sp") {                          // spools: an edit carries only the changed fields
+      const old = sp.get(op.uid);
+      if (what === "edit" && !old) continue;
+      sp.set(op.uid, { ...(old || { uid: op.uid, name: "", material: "PLA", color: "", hex: "", total: 1000, left: 1000, cost: 0,
+        date: (v.date || "").slice(0, 10), notes: "", done: false }), ...v, waiting: true });
+      continue;
+    }
     const box = { tx, tr, pe }[table];
-    if (what === "del") { box.delete(op.uid); continue; }
+    if (what === "del") {
+      box.delete(op.uid);
+      if (autoOf.has(op.uid)) pe.delete(autoOf.get(op.uid));      // a loan deleted before the computer saw it
+      continue;
+    }
     if (what === "settle") {
       const p = pe.get(op.uid);
       if (!p) continue;
-      pe.delete(op.uid);
+      const pay = v.amount ? Math.min(v.amount, p.amount) : p.amount, whole = pay >= p.amount - 0.005;
+      if (whole) pe.delete(op.uid);
+      else pe.set(op.uid, { ...p, amount: Math.round((p.amount - pay) * 100) / 100, waiting: true });
       tx.set(v.tx, { kind: "tx", uid: v.tx, date: v.date, type: p.type.includes("Receive") ? "Income" : "Expense", cat: p.cat,
-        amount: p.amount, desc: "Settled: " + p.title, acc: accName(v.acc), into: "", n: fresh--, waiting: true });
+        amount: pay, desc: (whole ? "Settled: " : "Part settled: ") + p.title, acc: accName(v.acc), into: "", n: fresh--, waiting: true });
       continue;
+    }
+    if (table === "tx" && what === "add" && v.auto_pe) {
+      const kind = autoPending(snap, v.type, v.cat);
+      if (kind) {
+        autoOf.set(op.uid, v.auto_pe);
+        if (!pe.has(v.auto_pe)) pe.set(v.auto_pe, { kind: "pe", uid: v.auto_pe, date: String(v.date).slice(0, 10), type: kind,
+          title: v.desc || "Loan", cat: v.cat, amount: v.amount, original: v.amount, desc: "", due: "", waiting: true });
+      }
     }
     if (what === "edit" && !box.has(op.uid)) continue;
     const old = box.get(op.uid);
     const row = { kind: table, uid: op.uid, date: v.date, type: v.type, cat: v.cat, amount: v.amount, desc: v.desc || "",
       n: old ? old.n : fresh--, waiting: true };
-    if (table === "pe") Object.assign(row, { title: v.title, due: v.due || "", date: old ? old.date : v.date });
+    if (table === "pe") Object.assign(row, { title: v.title, due: v.due || "", date: old ? old.date : v.date,
+      original: old && old.original > v.amount ? old.original - old.amount + v.amount : v.amount });
     else Object.assign(row, { acc: accName(v.acc), into: v.into ? accName(v.into) : "" });
     if (table === "tr") Object.assign(row, { type: "Transfer", cat: "Transfer" });
     box.set(op.uid, row);
@@ -132,7 +167,54 @@ export function buildModel(snap, ops) {
   const spendable = sum((a) => a.kind !== "savings"), savings = sum((a) => a.kind === "savings");
   const entries = [...tx.values(), ...tr.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.n - b.n));
   const pending = [...pe.values()].sort((a, b) => ((a.due || "9999") < (b.due || "9999") ? -1 : 1));
-  return { accounts, spendable, savings, worth: spendable + savings + snap.total.fd - snap.total.loans, entries, pending };
+  const spools = [...sp.values()].sort((a, b) => Number(a.done) - Number(b.done) || (a.date < b.date ? 1 : -1));
+  return { accounts, spendable, savings, worth: spendable + savings + snap.total.fd - snap.total.loans, entries, pending, spools };
+}
+
+// ------------------------------------------------------------------ the Money Coach (figures come from the computer)
+/** Same rule as coach.status_for on the computer; change both together. */
+export function coachStatus(free, safeDay, usualDay) {
+  if (free < 0) return "critical";
+  if (usualDay <= 0) return "good";
+  if (safeDay < 0.6 * usualDay) return "tight";
+  return safeDay < usualDay ? "watch" : "good";
+}
+export const COACH_WORDS = { critical: "Money shortage", tight: "Tight", watch: "Keep an eye on it", good: "On track", new: "Getting to know you" };
+
+/** The computer's coach figures brought up to now: entries made on this phone since then change the free money,
+ *  and the days left count down. */
+export function coachNow(coach, model, today = localDay()) {
+  if (!coach) return null;
+  const utc = (day) => { const [y, m, d] = day.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+  const free = coach.free + (model.spendable - coach.spendable);
+  const days = Math.max(1, Math.round((utc(coach.end) - utc(today)) / 864e5));
+  const safeDay = Math.max(0, free) / days;
+  const status = coach.status === "new" ? "new" : coachStatus(free, safeDay, coach.usual_day);
+  return { ...coach, free, days, safeDay, status, label: COACH_WORDS[status] };
+}
+
+// ------------------------------------------------------------------ spool colours
+/** Same list as plugins/print3d/colors.py on the computer; change both together. */
+export const SWATCHES = {
+  "cold white": "#F4F8FB", "warm white": "#F7F1E3", white: "#FAFAFA", ivory: "#F4EFD9", cream: "#F1E6C8",
+  black: "#1C1C1E", "dark gray": "#4A4F55", "dark grey": "#4A4F55", "light gray": "#C9CDD2", "light grey": "#C9CDD2",
+  gray: "#8E949B", grey: "#8E949B", silver: "#B9BEC4", gold: "#C9A43A", bronze: "#A86F3A", copper: "#B5653A",
+  red: "#D93A3A", maroon: "#7A1F2B", pink: "#EF7FB0", magenta: "#C2338F", purple: "#7E4BC2", violet: "#8A5CD6",
+  navy: "#1F3A6E", "dark blue": "#22409A", "sky blue": "#62B5EB", "light blue": "#8CC8F0", blue: "#2F6FD6",
+  cyan: "#2EC4D3", teal: "#1E9C8E", "dark green": "#1F6B3A", lime: "#9BD43A", olive: "#7A7F2F", green: "#36A852",
+  yellow: "#F2D43A", orange: "#F2812E", brown: "#7A4E2D", wood: "#A47148", beige: "#D9C3A0", skin: "#E8BFA0",
+  transparent: "#DDE7EC", clear: "#DDE7EC", glow: "#CFF2B8",
+};
+export function swatch(name, picked) {
+  if (picked && /^#[0-9a-fA-F]{6}$/.test(picked)) return picked.toUpperCase();
+  const text = String(name || "").toLowerCase().replace(/-/g, " ").split(/\s+/).filter(Boolean).join(" ");
+  if (!text) return "";
+  if (SWATCHES[text]) return SWATCHES[text];
+  let best = "";
+  for (const key of Object.keys(SWATCHES)) {
+    if (new RegExp(`\\b${key}\\b`).test(text) && key.length > best.length) best = key;
+  }
+  return best ? SWATCHES[best] : "";
 }
 
 export function monthTotals(model, ym) {
